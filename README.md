@@ -1,14 +1,16 @@
 # Looking Glass Plugin for Unreal Engine
 
-The Looking Glass Plugin for Unreal Engine allows you to create high quality holographic still images and videos for Looking Glass displays. 
+The Looking Glass Plugin for Unreal Engine lets you create holographic still images, videos, and live previews for Looking Glass displays.
 
-It is not intended for realtime content generation at this time. 
+To try real-time preview on **Windows with DirectX 12, SM6 and deferred rendering**, build the plugin from this revision. In the Looking Glass toolbar menu, choose **Realtime Mode** and **Batch Live Quilt Views** under **Performance Mode**. The console command for batching is `LookingGlass.LiveQuilt 1`.
+
+The preview renders every camera angle at the selected tile resolution. Batching supports manual or locked exposure. Lumen and adaptive exposure use the regular camera layout. In UE 5.3–5.6 Shipping builds, hardware occlusion queries also trigger regular capture with motion blur, screen-space reflections or screen-space global illumination. [See setup, performance measurements and limitations](docs/live-quilt.md).
 
 For more information on how to use the plugin, check out our [docs site](https://docs.lookingglassfactory.com/developer-tools/index-2)!
 
 ## Supported Unreal Engine versions
 
-Prebuilt Windows packages are available for Unreal Engine 5.3, 5.4, 5.5, 5.6, 5.7, and 5.8. Choose the ZIP whose filename matches your exact Unreal Engine minor version; Unreal plugin binaries are not interchangeable between minor versions.
+This source tree builds on Win64 for UE 5.3 through 5.8. Choose a plugin build that matches your exact Unreal Engine minor version. On UE 5.3 and 5.4, install the plugin in a project created with that version of Unreal. The repository's sample map was saved with UE 5.5.
 
 ## What's new in 2.2.0
 
@@ -38,7 +40,7 @@ Alternatively you may get the snapshot of the repository using downloading of zi
 - Pre-requisites: 
 - Looking Glass Bridge 2.5.1 or higher
 - Visual Studio 2022
-- **Unreal Engine 5.5 requires MSVC v143 (14.38 - 17.8). Working with Unreal Engine with another MSVC version will cause the engine to fail to compile.**
+- Use the toolchain recommended by your Unreal Engine installation. UE 5.5.4 prefers MSVC v143 14.38.33130. This plugin also packaged successfully with MSVC 14.51.36248, which UnrealBuildTool flagged as a non-preferred version.
 - Unreal Engine 5.3 and 5.4 contain an optional AddressSanitizer header probe that fails with newer MSVC toolchains. The plugin's Win64 release build rules disable that probe for those two engine versions; use Epic's preferred compiler if you need an AddressSanitizer build.
 - Download the project from Github (see above).
 - Find the UnrealSDK.uproject file in the root folder of repository.
@@ -54,8 +56,7 @@ Alternatively you may get the snapshot of the repository using downloading of zi
 - As a pre-requisite, you should have an existing project for Unreal Engine.
 - Download the latest release for your exact Unreal Engine minor version [here](https://github.com/Looking-Glass/Looking-Glass-Unreal-Plugin/releases).
 - Create Plugins folder in your project (it may already exist if you have any project-level plugins).
-- Create a LookingGlass folder inside of Plugins. 
-- Unzip the archive file with precompiled plugin into this folder.
+- Extract the plugin so its descriptor is at `Plugins/LookingGlass/LookingGlass.uplugin`. If the archive already contains a `LookingGlass` folder, extract it directly into `Plugins`.
 - Now you may run your project. The Looking Glass plugin should be automatically enabled, unless if it was explicitly disabled before. You may see the "Looking Glass" button on the editor's toolbar.
 - If the button didn't appear, go to the menu, Edit | Plugins | Project | Light Field Display | LookingGlass, and check the "Enabled" option. The engine will prompt to restart the editor after that.
 
@@ -64,6 +65,8 @@ Alternatively you may get the snapshot of the repository using downloading of zi
 ## Movie Render Queue quilt rendering
 
 The plugin includes a Movie Render Queue render pass for outputting Looking Glass quilts from a `Looking Glass Camera`.
+
+**Batch Live Quilt Views** only accelerates the interactive preview. You can leave it enabled when queuing a render. The **Looking Glass Quilt** pass uses its own tile layout, view histories and sample settings for both deferred rendering and Path Tracing.
 
 - Add a Looking Glass camera or capture actor to your sequence and bind it in the Camera Cuts track.
 - In Movie Render Queue, choose `+ Setting > Rendering > Looking Glass Quilt`.
@@ -82,6 +85,6 @@ MRQ anti-aliasing spatial and temporal samples do not control this pass. Leave b
 
 ## How to package the plugin
 
-Packaging is needed for plugin distribution across different machines, such as publishing a prebuilt GitHub release. Run `BuildPlugin.bat` from the repository root to package for Unreal Engine 5.5, or pass another installed engine version as the first argument (for example, `BuildPlugin.bat 5.4`). Source-only changes do not require committing packaged build output.
+Run `BuildPlugin.bat 5.8` from the repository root, replacing `5.8` with the installed Unreal Engine version. Without an argument the script defaults to 5.5. It finds Windows installations through the registry or Epic Games Launcher and writes each Win64 package to a fresh directory under `%LOCALAPPDATA%\LG`. To choose another output drive, use a short path such as `BuildPlugin.bat 5.8 D:\LG`. Some engine versions limit intermediate file paths to 260 characters. Copy the resulting `LookingGlass` folder into your project's `Plugins` directory.
 
 Alternatively, package the plugin from the editor: go to Edit | Plugins | Project | Light Field Display | LookingGlass, then choose `Package`.
