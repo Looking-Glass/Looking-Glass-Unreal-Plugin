@@ -49,17 +49,26 @@ static bool NeedsSingleViewExposureHistory(const FSceneView& View)
 static bool SupportsLiveView(const FSceneView& View)
 {
 	const auto& Settings = View.FinalPostProcessSettings;
+	// Screen-space GI samples the previous scene color. Independent runs
+	// within a batch do not retain the single camera's full sweep history.
+	if (Settings.DynamicGlobalIlluminationMethod == EDynamicGlobalIlluminationMethod::ScreenSpace)
+	{
+		static bool bReportedScreenSpaceGI = false;
+		if (!bReportedScreenSpaceGI)
+		{
+			UE_LOG(LookingGlassLogRender, Display, TEXT("Screen-space global illumination requested. Using regular capture to preserve indirect lighting history."));
+			bReportedScreenSpaceGI = true;
+		}
+		return false;
+	}
 	if (View.bForceCameraVisibilityReset && (View.Family->EngineShowFlags.MotionBlur
-		|| Settings.ReflectionMethod == EReflectionMethod::ScreenSpace
-		|| Settings.DynamicGlobalIlluminationMethod == EDynamicGlobalIlluminationMethod::ScreenSpace))
+		|| Settings.ReflectionMethod == EReflectionMethod::ScreenSpace))
 	{
 		// A visibility reset would discard the history these effects need.
 		static bool bReportedVisibilityReset = false;
 		if (!bReportedVisibilityReset)
 		{
-			const TCHAR* Effect = View.Family->EngineShowFlags.MotionBlur ? TEXT("motion blur")
-				: Settings.ReflectionMethod == EReflectionMethod::ScreenSpace ? TEXT("screen-space reflections")
-				: TEXT("screen-space global illumination");
+			const TCHAR* Effect = View.Family->EngineShowFlags.MotionBlur ? TEXT("motion blur") : TEXT("screen-space reflections");
 			UE_LOG(LookingGlassLogRender, Display, TEXT("This build cannot disable occlusion queries per view. Using regular capture to preserve %s history."), Effect);
 			bReportedVisibilityReset = true;
 		}

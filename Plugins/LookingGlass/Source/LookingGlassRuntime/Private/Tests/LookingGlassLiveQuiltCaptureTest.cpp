@@ -15,6 +15,7 @@
 #include "PreviewScene.h"
 #include "Render/LookingGlassLiveQuilt.h"
 #include "Render/LookingGlassViewportClient.h"
+#include "RenderUtils.h"
 #include "Templates/UnrealTemplate.h"
 #include "TextureResource.h"
 
@@ -81,6 +82,19 @@ bool FLookingGlassLiveQuiltCaptureTest::RunTest(const FString& Parameters)
 	}
 	const int32 OriginalMode = Live->GetInt();
 	ON_SCOPE_EXIT { Live->SetWithCurrentPriority(OriginalMode); };
+	IConsoleVariable* RayTracedShadows = IConsoleManager::Get().FindConsoleVariable(TEXT("r.RayTracing.Shadows"));
+	const int32 OriginalShadows = RayTracedShadows ? RayTracedShadows->GetInt() : 0;
+	ON_SCOPE_EXIT
+	{
+		if (RayTracedShadows)
+		{
+			RayTracedShadows->SetWithCurrentPriority(OriginalShadows);
+		}
+	};
+	if (RayTracedShadows)
+	{
+		RayTracedShadows->SetWithCurrentPriority(0);
+	}
 
 	// Use an isolated scene so the test also works on engines older than the sample map.
 	// The two objects sit on opposite sides of the focal plane to reveal tile order errors.
@@ -186,8 +200,16 @@ bool FLookingGlassLiveQuiltCaptureTest::RunTest(const FString& Parameters)
 	}
 	Camera->bEnableMotionBlur = false;
 
+	if (RayTracedShadows && IsRayTracingEnabled())
+	{
+		RayTracedShadows->SetWithCurrentPriority(1);
+		TestFalse(TEXT("Ray-traced shadows keep regular capture"), Camera->TryRenderLiveQuilt(Target));
+		RayTracedShadows->SetWithCurrentPriority(0);
+	}
 	PP.DynamicGlobalIlluminationMethod = EDynamicGlobalIlluminationMethod::Lumen;
 	TestFalse(TEXT("Lumen keeps regular capture"), Camera->TryRenderLiveQuilt(Target));
+	PP.DynamicGlobalIlluminationMethod = EDynamicGlobalIlluminationMethod::ScreenSpace;
+	TestFalse(TEXT("Screen-space GI keeps regular capture"), Camera->TryRenderLiveQuilt(Target));
 	PP.DynamicGlobalIlluminationMethod = EDynamicGlobalIlluminationMethod::None;
 	PP.bOverride_AutoExposureMethod = true;
 	PP.AutoExposureMethod = AEM_Histogram;

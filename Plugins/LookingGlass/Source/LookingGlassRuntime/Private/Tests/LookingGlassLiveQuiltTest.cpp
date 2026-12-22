@@ -19,6 +19,17 @@ bool FLookingGlassLiveQuiltTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Go last batch size"), Go.BatchSize(8), 2);
 	TestEqual(TEXT("Go view 0 is bottom left"), Go.Destination(0), FIntPoint(0, 3410));
 	TestEqual(TEXT("Go view 65 is top right"), Go.Destination(65), FIntPoint(3720, 0));
+	FLayout GoBlur = Go;
+	GoBlur.ArrangeForMotionBlur();
+	TestEqual(TEXT("Go keeps eight slots with motion blur"), GoBlur.Slots, 8);
+
+	FLayout ShortBlur(FLookingGlassTilingQuality(TEXT("Custom"), 5, 3, 1048, 628, 1.0f), 16384);
+	ShortBlur.ArrangeForMotionBlur();
+	TestEqual(TEXT("Short motion-blur sweeps use two histories"), ShortBlur.Slots, 2);
+	TestTrue(TEXT("Short motion-blur sweeps stack the views vertically"),
+		ShortBlur.SourceRect(1).Min.Y >= ShortBlur.SourceRect(0).Max.Y);
+	TestEqual(TEXT("Odd short sweep finishes with one tile"), ShortBlur.BatchSize(7), 1);
+	TestEqual(TEXT("Second run primes from the final angle of the first"), ShortBlur.ViewIndex(-1, 1), 7);
 
 	const FLayout Padded(FLookingGlassTilingQuality(TEXT("4K"), 5, 9, 4096, 4096, 1.77778f), 16384);
 	TestEqual(TEXT("4K preserves the unused top row and right column"), Padded.Destination(44), FIntPoint(3276, 1));

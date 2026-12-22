@@ -69,7 +69,7 @@ struct FLayout
 	const int32 QuiltHeight;
 	const FIntPoint Tile;
 	const int32 Pitch;
-	const int32 Slots;
+	int32 Slots;
 	FIntPoint TargetSize;
 
 private:

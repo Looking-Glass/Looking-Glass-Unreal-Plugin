@@ -15,7 +15,7 @@ namespace LookingGlass::Live
 static TAutoConsoleVariable<int32> CVarLiveQuilt(
 	TEXT("LookingGlass.LiveQuilt"), 0,
 	TEXT("1 renders all live quilt views in aligned batches on DirectX 12. 0 restores regular capture. ")
-	TEXT("Lumen GI, Lumen reflections and adaptive exposure use the regular capture layout."));
+	TEXT("Lumen, screen-space GI, global ray-traced shadows and adaptive exposure use the regular capture layout."));
 
 // MotionBlurApply.usf samples with the absolute scene texture pixel. Use a
 // small amount of padding to keep that sample pattern close to the one at
@@ -36,13 +36,23 @@ static double MotionBlurNoiseError(int32 X, int32 Y)
 
 void FLayout::ArrangeForMotionBlur()
 {
-	// Bound the search to 13 x 9 aligned locations in each of four columns.
+	// Short sweeps have large jumps between angles and only one or two
+	// samples per history at full batch width. Use longer runs and stack
+	// their tiles vertically to keep blur sampling close to the original.
+	const bool bShortSweep = Views <= 2 * MaxViews;
+	if (bShortSweep)
+	{
+		Slots = FMath::Min(Slots, 2);
+	}
+	const int32 BatchColumns = bShortSweep ? 1 : 4;
+
+	// Bound the search to 13 x 9 aligned locations per tile.
 	constexpr int32 PadX = 96, PadY = 64;
 	const FIntPoint Cell(Pitch + PadX, Align(Tile.Y, 8) + PadY);
 	TargetSize = FIntPoint::ZeroValue;
 	for (int32 Slot = 0; Slot < Slots; ++Slot)
 	{
-		const FIntPoint Base((Slot % 4) * Cell.X, (Slot / 4) * Cell.Y);
+		const FIntPoint Base((Slot % BatchColumns) * Cell.X, (Slot / BatchColumns) * Cell.Y);
 		double Best = 1.0;
 		for (int32 Y = Base.Y; Y <= Base.Y + PadY; Y += 8)
 		{
@@ -133,6 +143,19 @@ bool ULookingGlassCameraComponent::TryRenderLiveQuilt(UTextureRenderTarget2D* Qu
 	SetupCaptureDriver();
 	if (!CaptureDriver || CaptureDriver->CaptureSource != SCS_FinalColorLDR)
 	{
+		return false;
+	}
+	// The shadow denoiser does not reproduce single-view history across the batch.
+	// Check the project switch separately from ray tracing support (also needed by MRQ).
+	static const auto* RayTracedShadows = IConsoleManager::Get().FindConsoleVariable(TEXT("r.RayTracing.Shadows"));
+	if (RayTracedShadows && RayTracedShadows->GetInt() != 0 && CaptureDriver->bUseRayTracingIfEnabled && IsRayTracingEnabled())
+	{
+		static bool bReportedShadows = false;
+		if (!bReportedShadows)
+		{
+			UE_LOG(LookingGlassLogRender, Display, TEXT("Ray-traced shadows enabled globally. Using regular capture to preserve shadow history."));
+			bReportedShadows = true;
+		}
 		return false;
 	}
 	RefreshInterpolatedCameraState();

@@ -8,9 +8,9 @@ Use **Batch Live Quilt Views** for interactive work on Windows with DirectX 12, 
 2. Start the Looking Glass window. Without a display, use the debug window to inspect the quilt. Keep **Play in 2D Mode** off.
 3. Switch the option off to compare against your camera's original **Single View Mode** setting. The console commands are `LookingGlass.LiveQuilt 1` and `LookingGlass.LiveQuilt 0`.
 
-**Lumen and adaptive exposure use the camera's regular capture layout.** UE 5.8 limits Lumen to two views per non-cube view family. Automatic exposure also depends on the order of the views. Updating multiple exposure histories independently produced brightness differences across angles. Live batching supports manual exposure and locked brightness bounds. The sample map has both bounds set to 1.
+**Lumen, screen-space global illumination, adaptive exposure and global ray-traced shadows use the camera's regular capture layout.** UE 5.8 limits Lumen to two views per non-cube view family. Screen-space global illumination (SSGI) uses prior scene color, which differs between independent batches. Automatic exposure also depends on the order of the views. Updating multiple exposure histories independently produced brightness differences across angles. Live batching supports manual exposure and locked brightness bounds. The sample map has both bounds set to 1.
 
-The plugin checks the final settings for each angle, including post-process volumes. If any angle requests Lumen global illumination, Lumen reflections, variable auto exposure or an exposure compensation curve, the camera renders the entire quilt with its regular settings. Keep **Single View Mode** on for the original result in those scenes. Expect the original frame rate during fallback.
+The plugin checks the final settings for each angle, including post-process volumes. If any angle requests Lumen global illumination, Lumen reflections, SSGI, variable auto exposure or an exposure compensation curve, the camera renders the entire quilt with its regular settings. The plugin also uses regular capture when hardware ray tracing is active for the capture and `r.RayTracing.Shadows` is enabled. Ray tracing can stay enabled for the Movie Render Queue Path Tracer. Check per-light shadow overrides in your own scene, since the plugin checks the global shadow setting. Keep **Single View Mode** on for the original result in those scenes. Expect the original frame rate during fallback.
 
 The toolbar switch applies to the current process. To enable the feature in a packaged game, add the following to the project's `Config/DefaultEngine.ini`. Merge the line into an existing section with the same name.
 
@@ -31,7 +31,7 @@ The preview and the queue use the same camera geometry and depth-of-field settin
 
 ### Repeat the checks
 
-Run `LookingGlass.Rendering` in the editor's Automation window. The layout test checks all 256 grid sizes from 1 × 1 through 16 × 16. The camera selection test separates the preview and queue worlds and checks that a destroyed camera is ignored. On a supported renderer, the capture test renders two objects at different depths into separate original and live quilts with motion blur off and on. It checks contrast and a minimum 99.9% mean absolute RGB similarity for each view. It also exercises fallback and the return to regular capture. Use D3D12 with SM6 and wait for shader compilation to finish.
+Run `LookingGlass.Rendering` in the editor's Automation window. The layout test checks all 256 grid sizes from 1 × 1 through 16 × 16. The camera selection test separates the preview and queue worlds and checks that a destroyed camera is ignored. On a supported renderer, the capture test renders two objects at different depths into separate original and live quilts with motion blur off and on. It checks contrast and a minimum 99.9% mean absolute RGB similarity for each view. It also checks fallback for Lumen, screen-space GI, variable exposure and, on ray tracing hardware, global ray-traced shadows. Finally it switches back to regular capture. Use D3D12 with SM6 and wait for shader compilation to finish.
 
 To test Movie Render Queue in a new blank project, enable Looking Glass, Movie Render Queue, Python Editor Script Plugin and Sequencer Scripting. Use the deferred renderer with Lumen off. For the Path Tracer test, also enable hardware ray tracing, Compute Skin Cache and Path Tracing. In the test project's `Config/DefaultEngine.ini`, add these settings to their corresponding sections.
 
@@ -66,7 +66,7 @@ foreach ($preset in 'Raster', 'Path') {
 }
 ```
 
-Each job should produce three 1048 × 628 PNGs showing the camera's changing size and field of view. Compare corresponding images with preview off and on in the same engine. Inspect all 15 views, starting at the bottom left. Each should be 209 × 209, leaving one unused row at the top and three columns on the right. Look for `Live quilt rendered` in the preview log and `LookingGlassQuilt: Path Tracing` in the Path log. A fallback to deferred rendering does not test the Path Tracer. For additional checks on UE 5.4 and newer, run the jobs with `-rhivalidation`. UE 5.3 can report a swap-chain ensure with `-RenderOffScreen`, including with the original queue pass.
+Each job should produce three 1048 × 628 PNGs showing the camera's changing size and field of view. Compare corresponding images with preview off and on in the same engine. Inspect all 15 views, starting at the bottom left. Each should be 209 × 209, leaving one unused row at the top and three columns on the right. Look for `Live quilt rendered` in the preview log and `LookingGlassQuilt: Path Tracing` in the Path log. A fallback to deferred rendering does not test the Path Tracer. For additional checks on UE 5.6 and newer, run the jobs with `-rhivalidation`. UE 5.3 can report a swap-chain ensure with `-RenderOffScreen`, including with the original queue pass. UE 5.4's validation layer can report duplicate frame markers during startup and an open `SceneDepthZ` allocation on shutdown. Both also appeared with the original queue pass. Repeat with the normal flags above when comparing output.
 
 With Python 3 and Pillow installed outside Unreal, compare the saved reference directory and the second run. The [comparison script](../Scripts/Tests/CompareQuiltSequences.py) checks the resolution, padding, opacity, contrast, adjacent views and camera motion. It reports the lowest mean absolute RGB similarity per frame and exits with an error if any view scores below 99.9%. For these 8-bit PNGs it divides the mean absolute channel difference by 255.
 
@@ -80,15 +80,15 @@ The plugin computes the full set of off-axis camera transforms every frame. It d
 
 The renderer splits the camera sweep into short runs. Each batch draws the next angle from each run. After a frame, the temporal history for the last angle in each run passes to its neighbor. This keeps adjacent angles together for effects such as screen-space reflections. The live renderer uses separate histories from screenshots and movies. When switching back to the regular single-view camera, the plugin renders up to four angles at the end of the sweep once to rebuild its history before rendering view zero. Those preparatory views never enter the saved quilt.
 
-Live captures disable hardware occlusion queries to prevent an object hidden at one angle from disappearing at the next one. UE 5.3–5.6 compile that switch out of Shipping builds. With hardware queries enabled, these builds reset visibility before each live draw. If the camera uses motion blur, screen-space reflections or screen-space global illumination, they use regular capture to preserve the history those effects need.
+Live captures disable hardware occlusion queries to prevent an object hidden at one angle from disappearing at the next one. UE 5.3–5.6 compile that switch out of Shipping builds. With hardware queries enabled, these builds reset visibility before each live draw. If the camera uses motion blur or screen-space reflections, they use regular capture to preserve the history those effects need.
 
-On those older Shipping builds you can keep batching with these effects by setting `r.AllowOcclusionQueries=0` under `[SystemSettings]`. This disables hardware occlusion queries for the **whole project**, which can increase rendering work in other views. Profile the trade-off before adopting it. When logging is enabled, the plugin reports the reason for each fallback once.
+On those older Shipping builds you can keep batching with motion blur or screen-space reflections by setting `r.AllowOcclusionQueries=0` under `[SystemSettings]`. This disables hardware occlusion queries for the **whole project**, which can increase rendering work in other views. Profile the trade-off before adopting it. This setting has no effect on the fallback for SSGI. When logging is enabled, the plugin reports the reason for each fallback once.
 
-If the camera enables motion blur, the plugin makes one extra batch for motion history. It renders the preceding angle of each interior run at the current simulation time. Unreal's motion blur shader uses each pixel's position in the scratch texture to choose its sample pattern. A padded four-column layout places the tiles near the sample pattern of an individual capture. The selected tiles keep their original sizes.
+If the camera enables motion blur, the plugin makes one extra batch for motion history. It renders the preceding angle of each interior run at the current simulation time. Unreal's motion blur shader uses each pixel's position in the scratch texture to choose its sample pattern. For sweeps of 16 views or fewer, the renderer stacks two tiles vertically and gives each history a longer run of neighboring angles. Larger sweeps use a padded four-column layout. The tile positions keep the sampling pattern close to an individual capture. The selected tiles keep their original sizes.
 
 No views are interpolated or carried forward from a previous quilt. Temporal effects, exposure, dithering and reflections can still differ between single-view and batched rendering. Check those effects in your scene, including the first frame after a change of capture mode. For a reference, enable **Single View Mode** on the camera and set `LookingGlass.LiveQuilt=0` in the INI before launching the scene. The editor can apply a console command after the first draw. Starting live for even one frame changed the history compared with starting in original mode.
 
-The Go preset uses about 7.8 MiB for the 3008 × 682 scratch texture, or about 10.5 MiB for the 1880 × 1466 motion blur layout. The engine can hold up to eight extra view histories per active camera alongside its regular capture histories. On the next regular preview draw with the switch off, the camera releases its live histories and drops its reference to the scratch texture. GPU memory reclamation can be deferred.
+The Go preset uses about 7.8 MiB for the 3008 × 682 scratch texture, or about 10.5 MiB for the 1880 × 1466 motion blur layout. The engine can hold up to eight extra view histories per active camera alongside its regular capture histories. The plugin checks post-processing as it builds the views. It stops at the first incompatible view and keeps the scratch texture and any allocated histories for reuse while batching is enabled. On the next regular preview draw with the switch off, the camera releases its live histories and drops its reference to the scratch texture. GPU memory reclamation can be deferred.
 
 ## RTX 3090 sample settings
 
@@ -103,6 +103,23 @@ r.RDG.TransientAllocator=0
 ```
 
 The first four settings reduce the overhead of splitting small draw lists into parallel jobs. The last changes how Unreal allocates temporary GPU resources and can increase VRAM use. Profile your project with and without them, especially for large scenes or a high-resolution main viewport. Remove all five overrides to restore the engine defaults.
+
+## Checks on a 15-view camera sweep
+
+A separate UE 5.8.4 Shipping test used the 1048 × 628 scene above with a moving camera, D3D12 hardware ray tracing enabled and no display connected. The test compared the 10-bit GPU textures with preview batching off and on after 20 warm-up frames and 45 timed frames. The scores use the same mean absolute RGB metric as the bundled map tests below.
+
+| Camera setting | Views per batch or fallback | Quilts compared | Lowest individual view |
+| --- | --- | ---: | ---: |
+| Locked exposure | Up to eight views | 12 | 99.9046% |
+| Motion blur at 0.5 | Up to two views | 48 | 99.9092% |
+| Screen-space reflections | Up to eight views | 3 | 99.9105% |
+| Screen-space GI | Regular | 6 | 100% |
+| Variable exposure | Regular | 3 | 99.9466% |
+| Global ray-traced shadows | Regular | 6 | 100% |
+
+In the same test on UE 5.6.1 Shipping, regular capture preserved the reference pixels with hardware occlusion queries on and either motion blur or screen-space reflections enabled. With `r.AllowOcclusionQueries=0`, batching ran for both. The lowest angles scored 99.9073% in 24 motion-blur frames and 99.9127% in four reflection frames. Screen-space GI used regular capture and matched the reference pixels with either setting.
+
+These tests cover one scene. Some effects depend on the lighting and materials in view. Enable **Single View Mode** and turn batching off when you need the original sweep history from the first frame.
 
 ## Measurements on the bundled map
 

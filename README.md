@@ -4,7 +4,7 @@ The Looking Glass Plugin for Unreal Engine lets you create holographic still ima
 
 To try real-time preview on **Windows with DirectX 12, SM6 and deferred rendering**, build the plugin from this revision. In the Looking Glass toolbar menu, choose **Realtime Mode** and **Batch Live Quilt Views** under **Performance Mode**. The console command for batching is `LookingGlass.LiveQuilt 1`.
 
-The preview renders every camera angle at the selected tile resolution. Batching supports manual or locked exposure. Lumen and adaptive exposure use the regular camera layout. In UE 5.3–5.6 Shipping builds, hardware occlusion queries also trigger regular capture with motion blur, screen-space reflections or screen-space global illumination. [See setup, performance measurements and limitations](docs/live-quilt.md).
+The preview renders every camera angle at the selected tile resolution. Batching supports manual or locked exposure. Lumen, screen-space global illumination, adaptive exposure and globally enabled ray-traced shadows use the regular camera layout. In UE 5.3–5.6 Shipping builds, hardware occlusion queries also trigger regular capture with motion blur or screen-space reflections. [See setup, performance measurements and limitations](docs/live-quilt.md).
 
 For more information on how to use the plugin, check out our [docs site](https://docs.lookingglassfactory.com/developer-tools/index-2)!
 
