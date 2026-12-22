@@ -4,6 +4,8 @@
 #include "ILookingGlassRuntime.h"
 #include "LookingGlassSettings.h"
 #include "ILookingGlassEditor.h"
+#include "Game/LookingGlassCameraComponent.h"
+#include "HAL/IConsoleManager.h"
 
 #include "LevelEditor.h"
 #include "Framework/MultiBox/MultiBoxBuilder.h"
@@ -175,6 +177,18 @@ TSharedRef<SWidget> FLookingGlassToolbar::GenerateMenuContent(TSharedRef<FUIComm
 	MenuBuilder.AddMenuEntry(FLookingGlassToolbarCommand::Get().RealtimeMode);
 	MenuBuilder.AddMenuEntry(FLookingGlassToolbarCommand::Get().AdaptiveMode);
 	MenuBuilder.AddMenuEntry(FLookingGlassToolbarCommand::Get().NonRealtimeMode);
+	if (IConsoleVariable* LiveQuilt = IConsoleManager::Get().FindConsoleVariable(TEXT("LookingGlass.LiveQuilt")))
+	{
+		MenuBuilder.AddMenuEntry(
+			LOCTEXT("LiveQuilt", "Batch Live Quilt Views"),
+			LOCTEXT("LiveQuiltTip", "Render all preview angles in batches of up to eight. Requires DirectX 12, SM6 and deferred rendering. Lumen, adaptive exposure, screenshots and movies keep the camera's regular capture settings."),
+			FSlateIcon(),
+			FUIAction(
+				FExecuteAction::CreateLambda([LiveQuilt]() { LiveQuilt->Set(LiveQuilt->GetInt() ? 0 : 1, ECVF_SetByConsole); }),
+				FCanExecuteAction::CreateStatic(&ULookingGlassCameraComponent::SupportsLiveQuilt),
+				FIsActionChecked::CreateLambda([LiveQuilt]() { return LiveQuilt->GetInt() != 0; })),
+			NAME_None, EUserInterfaceActionType::ToggleButton);
+	}
 	MenuBuilder.EndSection();
 
 	MenuBuilder.BeginSection("LookingGlass Play Settings", LOCTEXT("LookingGlassPlaySettings", "LookingGlass Play Settings"));

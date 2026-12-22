@@ -2,9 +2,11 @@
 
 #include "Game/LookingGlassSceneCaptureComponent2D.h"
 #include "Game/LookingGlassCapture.h"
+#include "Misc/LookingGlassLog.h"
 
 #include "Engine/Engine.h"
 #include "EngineModule.h" // for GetRendererModule()
+#include "HAL/IConsoleManager.h"
 
 #include "SceneInterface.h"
 #include "GameFramework/WorldSettings.h"
@@ -19,8 +21,87 @@
 
 #include "Runtime/Launch/Resources/Version.h"
 
+static bool NeedsSingleViewExposureHistory(const FSceneView& View)
+{
+	const auto& Family = *View.Family;
+	if (!Family.EngineShowFlags.EyeAdaptation || !Family.EngineShowFlags.PostProcessing || Family.ExposureSettings.bFixed)
+	{
+		return false;
+	}
+
+	const auto& Settings = View.FinalPostProcessSettings;
+	if (Settings.AutoExposureBiasCurve)
+	{
+		// A compensation curve can vary with scene luminance even if the range is locked.
+		return true;
+	}
+	if (Settings.AutoExposureMinBrightness >= Settings.AutoExposureMaxBrightness)
+	{
+		return false;
+	}
+
+	// Honor UE's forced histogram, basic and manual modes as well as the camera.
+	static const auto* MethodOverride = IConsoleManager::Get().FindTConsoleVariableDataInt(TEXT("r.EyeAdaptation.MethodOverride"));
+	const int32 Method = MethodOverride ? MethodOverride->GetValueOnGameThread() : -1;
+	return Method == 1 || Method == 2 || (Method != 3 && Settings.AutoExposureMethod != AEM_Manual);
+}
+
+static bool SupportsLiveView(const FSceneView& View)
+{
+	const auto& Settings = View.FinalPostProcessSettings;
+	// Screen-space GI samples the previous scene color. Independent runs
+	// within a batch do not retain the single camera's full sweep history.
+	if (Settings.DynamicGlobalIlluminationMethod == EDynamicGlobalIlluminationMethod::ScreenSpace)
+	{
+		static bool bReportedScreenSpaceGI = false;
+		if (!bReportedScreenSpaceGI)
+		{
+			UE_LOG(LookingGlassLogRender, Display, TEXT("Screen-space global illumination requested. Using regular capture to preserve indirect lighting history."));
+			bReportedScreenSpaceGI = true;
+		}
+		return false;
+	}
+	if (View.bForceCameraVisibilityReset && (View.Family->EngineShowFlags.MotionBlur
+		|| Settings.ReflectionMethod == EReflectionMethod::ScreenSpace))
+	{
+		// A visibility reset would discard the history these effects need.
+		static bool bReportedVisibilityReset = false;
+		if (!bReportedVisibilityReset)
+		{
+			const TCHAR* Effect = View.Family->EngineShowFlags.MotionBlur ? TEXT("motion blur") : TEXT("screen-space reflections");
+			UE_LOG(LookingGlassLogRender, Display, TEXT("This build cannot disable occlusion queries per view. Using regular capture to preserve %s history."), Effect);
+			bReportedVisibilityReset = true;
+		}
+		return false;
+	}
+	if (Settings.DynamicGlobalIlluminationMethod == EDynamicGlobalIlluminationMethod::Lumen
+		|| Settings.ReflectionMethod == EReflectionMethod::Lumen)
+	{
+		static bool bReportedLumen = false;
+		if (!bReportedLumen)
+		{
+			UE_LOG(LookingGlassLogRender, Display, TEXT("Lumen requested. Using the camera's regular capture layout instead of live quilt batching."));
+			bReportedLumen = true;
+		}
+		return false;
+	}
+	// The original single-view camera updates one exposure history in angle
+	// order. Independent runs can develop visible brightness steps.
+	if (NeedsSingleViewExposureHistory(View))
+	{
+		static bool bReportedExposure = false;
+		if (!bReportedExposure)
+		{
+			UE_LOG(LookingGlassLogRender, Display, TEXT("Adaptive exposure requested. Using the camera's regular capture layout to preserve brightness across views."));
+			bReportedExposure = true;
+		}
+		return false;
+	}
+	return true;
+}
+
 // This function is heavily based on SetupViewFamilyForSceneCapture() from SceneCaptureRendering.cpp
-static void SetupViewVamilyForSceneCapture(
+static bool SetupLookingGlassViewFamily(
 	FSceneViewFamily& ViewFamily,
 	USceneCaptureComponent2D* SceneCaptureComponent,
 	const TArrayView<const FSceneCaptureViewInfo> Views,
@@ -29,13 +110,22 @@ static void SetupViewVamilyForSceneCapture(
 	bool bIsPlanarReflection,
 	FPostProcessSettings* PostProcessSettings,
 	float PostProcessBlendWeight,
-	const AActor* ViewActor)
+	const AActor* ViewActor,
+	TConstArrayView<int32> ViewStateIndices)
 {
 	check(!ViewFamily.GetScreenPercentageInterface());
+	check(ViewStateIndices.IsEmpty() || ViewStateIndices.Num() == Views.Num());
 
 	// Ensure that the views for this scene capture reflect any simulated camera motion for this frame
 	TOptional<FTransform> PreviousTransform = FMotionVectorSimulation::Get().GetPreviousTransform(SceneCaptureComponent);
 	FPlane ClipPlane = FPlane(SceneCaptureComponent->ClipPlaneBase, SceneCaptureComponent->ClipPlaneNormal.GetSafeNormal());
+
+	// Only live histories move between runs. Queries from another angle can hide
+	// newly visible objects or stall for readback.
+	if (!ViewStateIndices.IsEmpty())
+	{
+		ViewFamily.EngineShowFlags.SetDisableOcclusionQueries(true);
+	}
 
 	for (int32 ViewIndex = 0; ViewIndex < Views.Num(); ++ViewIndex)
 	{
@@ -50,7 +140,8 @@ static void SetupViewVamilyForSceneCapture(
 		ViewInitOptions.BackgroundColor = FLinearColor::Black;
 		ViewInitOptions.OverrideFarClippingPlaneDistance = MaxViewDistance;
 		ViewInitOptions.StereoPass = SceneCaptureViewInfo.StereoPass;
-		ViewInitOptions.SceneViewStateInterface = SceneCaptureComponent->GetViewState(ViewIndex);
+		ViewInitOptions.SceneViewStateInterface = SceneCaptureComponent->GetViewState(
+			ViewStateIndices.IsEmpty() ? ViewIndex : ViewStateIndices[ViewIndex]);
 		ViewInitOptions.ProjectionMatrix = SceneCaptureViewInfo.ProjectionMatrix;
 		ViewInitOptions.LODDistanceFactor = FMath::Clamp(SceneCaptureComponent->LODDistanceFactor, .01f, 100.0f);
 
@@ -70,6 +161,15 @@ static void SetupViewVamilyForSceneCapture(
 		}
 
 		FSceneView* View = new FSceneView(ViewInitOptions);
+
+		// UE 5.3-5.6 fix the flag to false in Shipping. Only reset visibility
+		// if the project actually uses hardware queries. This also resets the
+		// previous transform, so check for dependent effects below.
+		if (!ViewStateIndices.IsEmpty() && !ViewFamily.EngineShowFlags.DisableOcclusionQueries)
+		{
+			static const auto* Queries = IConsoleManager::Get().FindConsoleVariable(TEXT("r.AllowOcclusionQueries"));
+			View->bForceCameraVisibilityReset = !Queries || Queries->GetInt() != 0;
+		}
 
 		View->bIsSceneCapture = true;
 		View->bSceneCaptureUsesRayTracing = SceneCaptureComponent->bUseRayTracingIfEnabled;
@@ -184,10 +284,18 @@ static void SetupViewVamilyForSceneCapture(
 		View->StartFinalPostprocessSettings(SceneCaptureViewInfo.ViewLocation);
 		View->OverridePostProcessSettings(*PostProcessSettings, PostProcessBlendWeight);
 		View->EndFinalPostprocessSettings(ViewInitOptions);
+
+		// Include local volumes and camera overrides. The first incompatible view
+		// rejects the entire quilt, so don't build the rest of this family.
+		if (!ViewStateIndices.IsEmpty() && !SupportsLiveView(*View))
+		{
+			return false;
+		}
 	}
+	return true;
 }
 
-static void CreateSceneRendererForSceneCapture(
+static bool CreateSceneRendererForSceneCapture(
 	FSceneInterface* Scene,
 	USceneCaptureComponent2D* SceneCaptureComponent,
 	FRenderTarget* RenderTarget,
@@ -196,7 +304,8 @@ static void CreateSceneRendererForSceneCapture(
 	FPostProcessSettings* PostProcessSettings,
 	float PostProcessBlendWeight,
 	const AActor* ViewActor,
-	FLookingGlassRenderingConfig& RenderingConfig
+	TConstArrayView<FSceneCaptureViewInfo> Views,
+	TConstArrayView<int32> ViewStateIndices
 )
 {
 	FSceneViewFamilyContext ViewFamily(FSceneViewFamily::ConstructionValues(
@@ -206,17 +315,20 @@ static void CreateSceneRendererForSceneCapture(
 		.SetResolveScene(!bCaptureSceneColor)
 		.SetRealtimeUpdate(SceneCaptureComponent->bCaptureEveryFrame || SceneCaptureComponent->bAlwaysPersistRenderingState));
 
-
-	SetupViewVamilyForSceneCapture(
+	if (!SetupLookingGlassViewFamily(
 		ViewFamily,
 		SceneCaptureComponent,
-		MakeArrayView(RenderingConfig.GetViewInfoArr().GetData(), RenderingConfig.GetViewInfoArr().Num()),
+		Views,
 		MaxViewDistance,
 		bCaptureSceneColor,
 		/* bIsPlanarReflection = */ false,
 		PostProcessSettings,
 		PostProcessBlendWeight,
-		ViewActor);
+		ViewActor,
+		ViewStateIndices))
+	{
+		return false;
+	}
 
 	// Screen percentage is still not supported in scene capture.
 	ViewFamily.EngineShowFlags.ScreenPercentage = false;
@@ -231,7 +343,9 @@ static void CreateSceneRendererForSceneCapture(
 
 	auto FeatureLevel = ViewFamily.GetFeatureLevel();
 
-	if (UTextureRenderTarget2D* TextureRenderTarget = SceneCaptureComponent->TextureTarget)
+	// The live scratch target has only one mip. Skip the legacy mip pass for these batches.
+	if (UTextureRenderTarget2D* TextureRenderTarget = SceneCaptureComponent->TextureTarget;
+		ViewStateIndices.IsEmpty() && TextureRenderTarget)
 	{
 		const bool bGenerateMips = TextureRenderTarget->bAutoGenerateMips;
 		FGenerateMipsParams GenerateMipsParams{ TextureRenderTarget->MipsSamplerFilter == TF_Nearest ? SF_Point : (TextureRenderTarget->MipsSamplerFilter == TF_Trilinear ? SF_Trilinear : SF_Bilinear),
@@ -263,9 +377,16 @@ static void CreateSceneRendererForSceneCapture(
 
 	FCanvas Canvas(RenderTarget, nullptr, GameTime, Scene->GetFeatureLevel());
 	GetRendererModule().BeginRenderingViewFamily(&Canvas, &ViewFamily);
+	return true;
 }
 
 void ULookingGlassSceneCaptureComponent2D::UpdateLookingGlassSceneCaptureContents(USceneCaptureComponent2D* CaptureComponent, FLookingGlassRenderingConfig& RenderingConfig, FSceneInterface* Scene)
+{
+	UpdateLookingGlassSceneCaptureContents(CaptureComponent, RenderingConfig.GetViewInfoArr(), Scene, {});
+}
+
+bool ULookingGlassSceneCaptureComponent2D::UpdateLookingGlassSceneCaptureContents(USceneCaptureComponent2D* CaptureComponent,
+	TConstArrayView<FSceneCaptureViewInfo> Views, FSceneInterface* Scene, TConstArrayView<int32> ViewStateIndices)
 {
 	check(CaptureComponent);
 
@@ -274,7 +395,7 @@ void ULookingGlassSceneCaptureComponent2D::UpdateLookingGlassSceneCaptureContent
 		const bool bUseSceneColorTexture = CaptureComponent->CaptureSource != SCS_FinalColorLDR &&
 			CaptureComponent->CaptureSource != SCS_FinalColorHDR;
 
-		CreateSceneRendererForSceneCapture(
+		return CreateSceneRendererForSceneCapture(
 			Scene,
 			CaptureComponent,
 			TextureRenderTarget->GameThread_GetRenderTargetResource(),
@@ -283,7 +404,22 @@ void ULookingGlassSceneCaptureComponent2D::UpdateLookingGlassSceneCaptureContent
 			&CaptureComponent->PostProcessSettings,
 			CaptureComponent->PostProcessBlendWeight,
 			CaptureComponent->GetViewOwner(),
-			RenderingConfig
+			Views,
+			ViewStateIndices
 		);
+	}
+	return false;
+}
+
+void ULookingGlassSceneCaptureComponent2D::ReleaseLiveViewStates()
+{
+	constexpr int32 FirstLiveState = FLookingGlassRenderingConfig::MaxView;
+	if (ViewStates.Num() > FirstLiveState)
+	{
+		for (int32 Index = FirstLiveState; Index < ViewStates.Num(); ++Index)
+		{
+			ViewStates[Index].Destroy();
+		}
+		ViewStates.RemoveAt(FirstLiveState, ViewStates.Num() - FirstLiveState);
 	}
 }

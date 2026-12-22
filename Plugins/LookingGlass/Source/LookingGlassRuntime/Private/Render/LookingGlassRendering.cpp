@@ -1,5 +1,5 @@
 #include "Render/LookingGlassRendering.h"
-#include "Game/LookingGlassSceneCaptureComponent2D.h"
+#include "Game/LookingGlassCameraComponent.h"
 
 #include "ILookingGlassRuntime.h"
 #include "Misc/LookingGlassLog.h"
@@ -10,6 +10,7 @@
 #include "TextureResource.h"
 #include "ScreenRendering.h"
 #include "CommonRenderResources.h"
+#include "RendererInterface.h"
 
 #include "Runtime/Launch/Resources/Version.h"
 
@@ -20,7 +21,20 @@ void LookingGlass::CopyToQuiltShader_RenderThread(FRHICommandListImmediate& RHIC
     SCOPED_DRAW_EVENTF(RHICmdList, Scene, TEXT("CopyToQuiltShader_RenderThread ViewIndex %d_%d_%d"), Context.CurrentViewIndex, Context.ViewInfoIndex, Context.TotalViews);
     DISPLAY_HOLOPLAY_FUNC_TRACE(LookingGlassLogRender)
 
-        const FLookingGlassTilingQuality& TilingValues = Context.TilingValues;
+    const FLookingGlassTilingQuality& TilingValues = Context.TilingValues;
+
+    // Scene capture leaves its output bound for rendering. Explicitly hand the
+    // textures to the native quilt pass, including when switching preview modes.
+    if (Context.CurrentViewIndex == 0)
+    {
+        RHICmdList.Transition(FRHITransitionInfo(Context.QuiltTargetResource->GetRenderTargetTexture(),
+            ERHIAccess::Unknown, ERHIAccess::RTV));
+    }
+    if (Context.ViewInfoIndex == 0)
+    {
+        RHICmdList.Transition(FRHITransitionInfo(Context.TilingTextureResource->TextureRHI,
+            ERHIAccess::Unknown, ERHIAccess::SRVMask));
+    }
 
     // Set Render targets ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     FRHIRenderPassInfo RPInfo(Context.QuiltTargetResource->GetRenderTargetTexture(), ERenderTargetActions::Load_Store);
@@ -90,5 +104,10 @@ void LookingGlass::CopyToQuiltShader_RenderThread(FRHICommandListImmediate& RHIC
         EDRF_Default);
 
     RHICmdList.EndRenderPass();
+    if (Context.CurrentViewIndex + 1 == TilingValues.GetNumTiles())
+    {
+        RHICmdList.Transition(FRHITransitionInfo(Context.QuiltTargetResource->GetRenderTargetTexture(),
+            ERHIAccess::RTV, ERHIAccess::SRVMask));
+    }
 }
 
