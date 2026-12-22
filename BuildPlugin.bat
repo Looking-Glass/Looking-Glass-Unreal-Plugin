@@ -8,7 +8,7 @@ rem Use a fresh package directory. BuildPlugin clears the directory passed to it
 set "STAMP="
 for /f %%I in ('powershell.exe -NoProfile -NonInteractive -Command "if ($env:UE_VER -match '^5\.\d+$') { Get-Date -Format yyyyMMdd-HHmmssfff }"') do set "STAMP=%%I"
 if not defined STAMP (
-    echo Usage: BuildPlugin.bat 5.8 [PackageRoot]
+    echo Usage: BuildPlugin.bat 5.9 [PackageRoot]
     exit /b 1
 )
 
@@ -19,9 +19,21 @@ if not exist "%UE_DIR%\Engine\Binaries\DotNET\AutomationTool\AutomationTool.exe"
     set "UE_DIR="
     for /f "delims=" %%I in ('powershell.exe -NoProfile -NonInteractive -Command "$file = Join-Path $env:ProgramData 'Epic\UnrealEngineLauncher\LauncherInstalled.dat'; if (Test-Path -LiteralPath $file) { (Get-Content -Raw -LiteralPath $file | ConvertFrom-Json).InstallationList | Where-Object AppName -EQ ('UE_' + $env:UE_VER) | Select-Object -First 1 -ExpandProperty InstallLocation }"') do set "UE_DIR=%%I"
 )
+rem Newer Launcher installs can have a per-app manifest only. Skip partial installs and stale paths.
+if not exist "%UE_DIR%\Engine\Binaries\DotNET\AutomationTool\AutomationTool.exe" (
+    set "UE_DIR="
+    for /f "delims=" %%I in ('powershell.exe -NoProfile -NonInteractive -Command ^
+        "$dir = Join-Path $env:ProgramData 'Epic\EpicGamesLauncher\Data\Manifests';" ^
+        "foreach ($file in Get-ChildItem -LiteralPath $dir -Filter '*.item' -File -ErrorAction SilentlyContinue) {" ^
+        "    try { $app = Get-Content -LiteralPath $file.FullName -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop } catch { continue }" ^
+        "    if ($app.AppName -ne ('UE_' + $env:UE_VER) -or $app.bIsIncompleteInstall -ne $false -or !$app.InstallLocation) { continue }" ^
+        "    if (Test-Path -LiteralPath (Join-Path $app.InstallLocation 'Engine\Binaries\DotNET\AutomationTool\AutomationTool.exe') -PathType Leaf) { $app.InstallLocation; break }" ^
+        "}"') do set "UE_DIR=%%I"
+)
 set "UAT=%UE_DIR%\Engine\Binaries\DotNET\AutomationTool\AutomationTool.exe"
 if not defined UE_DIR goto missing
 if not exist "%UAT%" goto missing
+echo Using Unreal Engine %UE_VER% at "%UE_DIR%"
 
 rem Some versions of UBT reject intermediate action paths longer than 260 characters.
 rem Keep the host project out of the checkout, which may already be deeply nested.

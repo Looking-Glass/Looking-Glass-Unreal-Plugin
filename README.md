@@ -10,7 +10,9 @@ For more information on how to use the plugin, check out our [docs site](https:/
 
 ## Supported Unreal Engine versions
 
-This source tree builds on Win64 for UE 5.3 through 5.8. Choose a plugin build that matches your exact Unreal Engine minor version. On UE 5.3 and 5.4, install the plugin in a project created with that version of Unreal. The repository's sample map was saved with UE 5.5.
+This source tree builds on Win64 for UE 5.3 through 5.9. Choose a plugin build that matches your exact Unreal Engine minor version. On UE 5.3 and 5.4, install the plugin in a project created with that version of Unreal. The repository's sample map was saved with UE 5.5.
+
+**Unreleased** — UE 5.9 support is available from source. [Build a 5.9 package](#how-to-package-the-plugin) to use it in a 5.9 project.
 
 ## What's new in 2.2.0
 
@@ -37,10 +39,9 @@ Alternatively you may get the snapshot of the repository using downloading of zi
 
 ## How to build the plugin from the source code
 
-- Pre-requisites: 
 - Looking Glass Bridge 2.5.1 or higher
-- Visual Studio 2022
-- Use the toolchain recommended by your Unreal Engine installation. UE 5.5.4 prefers MSVC v143 14.38.33130. This plugin also packaged successfully with MSVC 14.51.36248, which UnrealBuildTool flagged as a non-preferred version.
+- Visual Studio with the C++ tools recommended by your Unreal Engine installation. For UE 5.9.0, use Visual Studio 2022 version 17.14 or Visual Studio 2026 with a [compatible MSVC toolchain](#how-to-package-the-plugin).
+- UE 5.5.4 prefers MSVC v143 14.38.33130. A UE 5.5.4 package also built with MSVC 14.51.36248, which UnrealBuildTool flagged as non-preferred.
 - Unreal Engine 5.3 and 5.4 contain an optional AddressSanitizer header probe that fails with newer MSVC toolchains. The plugin's Win64 release build rules disable that probe for those two engine versions; use Epic's preferred compiler if you need an AddressSanitizer build.
 - Download the project from Github (see above).
 - Find the UnrealSDK.uproject file in the root folder of repository.
@@ -85,6 +86,15 @@ MRQ anti-aliasing spatial and temporal samples do not control this pass. Leave b
 
 ## How to package the plugin
 
-Run `BuildPlugin.bat 5.8` from the repository root, replacing `5.8` with the installed Unreal Engine version. Without an argument the script defaults to 5.5. It finds Windows installations through the registry or Epic Games Launcher and writes each Win64 package to a fresh directory under `%LOCALAPPDATA%\LG`. To choose another output drive, use a short path such as `BuildPlugin.bat 5.8 D:\LG`. Some engine versions limit intermediate file paths to 260 characters. Copy the resulting `LookingGlass` folder into your project's `Plugins` directory.
+Run `BuildPlugin.bat 5.9` from the repository root, replacing `5.9` with your Unreal Engine minor version. Without an argument the script defaults to 5.5. It finds Windows installations through the registry or Epic Games Launcher and writes each Win64 package to a fresh directory under `%LOCALAPPDATA%\LG`. To choose another output drive, use a short path such as `BuildPlugin.bat 5.9 D:\LG`. Some engine versions limit intermediate file paths to 260 characters. Copy the resulting `LookingGlass` folder into your project's `Plugins` directory.
+
+**UE 5.9.0** rejects MSVC 14.51 because of an optimizer bug. It also rejects early builds of 14.50 and 14.44. In Visual Studio Installer, select the x64/x86 C++ build tools for one of the following compiler ranges.
+
+| Visual Studio | Preferred MSVC builds for UE 5.9.0 |
+| --- | --- |
+| 2026 | 14.50.35723 or newer within 14.50 |
+| 2022 version 17.14 | 14.44.35211 or newer within 14.44 |
+
+We tested UE 5.9.0 with MSVC 14.50.35737 supplied through Unreal AutoSDK. UE 5.9.0 lists its preferred and rejected compiler versions in `Engine/Config/Windows/Windows_SDK.json`.
 
 Alternatively, package the plugin from the editor: go to Edit | Plugins | Project | Light Field Display | LookingGlass, then choose `Package`.
