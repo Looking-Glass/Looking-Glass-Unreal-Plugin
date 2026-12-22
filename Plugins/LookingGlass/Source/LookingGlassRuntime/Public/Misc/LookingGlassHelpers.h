@@ -3,11 +3,15 @@
 #include "CoreMinimal.h"
 
 class ULookingGlassCameraComponent;
+class UWorld;
 class IMovieSceneCaptureInterface;
 struct FLookingGlassBridge;
 
 namespace LookingGlass
 {
+	/** UE 5.8 replaced the global post-engine-init delegate with an accessor. */
+	LOOKINGGLASSRUNTIME_API FSimpleMulticastDelegate& GetPostEngineInitDelegate();
+
 	/**
 	 * @fn	UMovieSceneCapture* GetMovieSceneCapture();
 	 *
@@ -21,4 +25,7 @@ namespace LookingGlass
 
 	/** Returns the currently active LookingGlass camera (the one used for hologram rendering) */
 	LOOKINGGLASSRUNTIME_API TWeakObjectPtr<ULookingGlassCameraComponent> GetActiveLookingGlassCamera();
+
+	/** Limit selection to a render job's world when the editor preview is also active. */
+	LOOKINGGLASSRUNTIME_API TWeakObjectPtr<ULookingGlassCameraComponent> GetActiveLookingGlassCamera(const UWorld* World);
 };

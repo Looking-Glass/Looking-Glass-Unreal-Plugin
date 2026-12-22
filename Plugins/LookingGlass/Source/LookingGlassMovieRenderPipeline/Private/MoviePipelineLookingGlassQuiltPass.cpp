@@ -92,8 +92,8 @@ ULookingGlassCameraComponent* UMoviePipelineLookingGlassQuiltPass::ResolveLookin
 		}
 	}
 
-	// Fall back to the globally active LookingGlass camera
-	return LookingGlass::GetActiveLookingGlassCamera().Get();
+	// A live editor preview can have its own active camera while MRQ runs in PIE.
+	return LookingGlass::GetActiveLookingGlassCamera(World).Get();
 }
 
 FLookingGlassTilingQuality UMoviePipelineLookingGlassQuiltPass::ResolveTilingValues() const
@@ -391,9 +391,12 @@ void UMoviePipelineLookingGlassQuiltPass::RenderSample_GameThreadImpl(const FMov
 		ENQUEUE_RENDER_COMMAND(ClearLookingGlassQuiltCommand)(
 			[QuiltResource](FRHICommandListImmediate& RHICmdList)
 			{
-				FRHIRenderPassInfo RPInfo(QuiltResource->GetRenderTargetTexture(), ERenderTargetActions::Clear_Store);
+				FRHITexture* Quilt = QuiltResource->GetRenderTargetTexture();
+				RHICmdList.Transition(FRHITransitionInfo(Quilt, ERHIAccess::Unknown, ERHIAccess::RTV));
+				FRHIRenderPassInfo RPInfo(Quilt, ERenderTargetActions::Clear_Store);
 				RHICmdList.BeginRenderPass(RPInfo, TEXT("ClearLookingGlassQuilt"));
 				RHICmdList.EndRenderPass();
+				RHICmdList.Transition(FRHITransitionInfo(Quilt, ERHIAccess::RTV, ERHIAccess::SRVMask));
 			});
 
 		SubmitQuiltToOutput(InSampleState, TilingValues);

@@ -45,6 +45,9 @@
 #endif
 
 #include "RHIStaticStates.h"
+#if !UE_VERSION_OLDER_THAN(5, 8, 0)
+#include "RHIBreadcrumbs.h"
+#endif
 #include "CommonRenderResources.h" // for GFilterVertexDeclaration
 #include "RendererInterface.h"
 #include "RenderingThread.h"
@@ -53,6 +56,32 @@
 
 
 DECLARE_GPU_STAT_NAMED(CopyToQuilt, TEXT("Copy to quilt"));
+
+// FRHIGPUFence::Wait is available starting with 5.6. Earlier versions use
+// Unreal's usual frame pacing.
+#if !UE_VERSION_OLDER_THAN(5, 6, 0)
+static TAutoConsoleVariable<int32> CVarLiveQuiltPacing(
+	TEXT("LookingGlass.LiveQuiltPacing"), 1,
+	TEXT("Limit queued GPU work during live quilt preview. Set to 0 to use only the engine's frame pacing."));
+
+static void PaceLiveQuilt(FGPUFenceRHIRef& LastFence)
+{
+	// Dispatch this quilt before waiting for the previous one. This keeps the GPU busy
+	// without building up a backlog when the viewport does not throttle submissions.
+	FGPUFenceRHIRef Previous = MoveTemp(LastFence);
+	LastFence = RHICreateGPUFence(TEXT("LookingGlassLiveQuilt"));
+	ENQUEUE_RENDER_COMMAND(LookingGlassPaceLiveQuilt)(
+		[Current = LastFence, Previous = MoveTemp(Previous)](FRHICommandListImmediate& RHICmdList)
+	{
+		RHICmdList.WriteGPUFence(Current.GetReference());
+		RHICmdList.ImmediateFlush(EImmediateFlushType::DispatchToRHIThread);
+		if (Previous && !Previous->Poll())
+		{
+			Previous->Wait(RHICmdList, RHICmdList.GetGPUMask());
+		}
+	});
+}
+#endif
 
 static FName LevelEditorModuleName(TEXT("LevelEditor"));
 
@@ -297,7 +326,7 @@ void FLookingGlassViewportClient::Draw(FViewport* InViewport, FCanvas* InCanvas)
 	{
 		// Recognize if user is changing anything in the scene. Render a simplified view if yes.
 //		bShow2D = FSlateApplication::Get().HasAnyMouseCaptor() || FSlateApplication::Get().IsDragDropping() || GUnrealEd->IsUserInteracting();
-		bShow2D |= GUnrealEd->IsUserInteracting();
+		bShow2D |= GUnrealEd && GUnrealEd->IsUserInteracting() && !bPendingQuiltScreenshot && !bIsRecordingMovie;
 	}
 #endif // WITH_EDITOR
 
@@ -391,14 +420,18 @@ void FLookingGlassViewportClient::Draw(FViewport* InViewport, FCanvas* InCanvas)
 #endif // WITH_EDITOR
 
 	// Render scene to quilt. Update only when bShouldRender is true. If it is false, then previously rendered picture will be reused.
+	bool bRenderedLive = false;
 	if (bShouldRender)
 	{
-		// Render the actual scene to quilt texture
-		RenderToQuilt(LookingGlassCaptureComponent.Get(), QuiltRT);
+		bRenderedLive = !bPendingQuiltScreenshot && !bIsRecordingMovie && LookingGlassCaptureComponent->TryRenderLiveQuilt(QuiltRT);
+		if (!bRenderedLive)
+		{
+			RenderToQuilt(LookingGlassCaptureComponent.Get(), QuiltRT);
+			FlushRenderingCommands();
+		}
 	}
 
-	// Synchronize game and rendering thread
-	FlushRenderingCommands();
+	// The viewport copy is queued after the live batches. Bridge synchronizes before handoff.
 
 	// Pass composed quilt to target: either device or debug window
 	FIntPoint Tiles(1, 1);
@@ -410,6 +443,17 @@ void FLookingGlassViewportClient::Draw(FViewport* InViewport, FCanvas* InCanvas)
 		Tiles.Y = TilingValues.TilesY;
 	}
 	VisualizeRenderTarget(InViewport, QuiltRT, bRenderOnDevice, Tiles, LookingGlassCaptureComponent->GetAspectRatio());
+
+#if !UE_VERSION_OLDER_THAN(5, 6, 0)
+	if (bRenderedLive && CVarLiveQuiltPacing.GetValueOnGameThread() != 0)
+	{
+		PaceLiveQuilt(LastLiveQuiltFence);
+	}
+	else
+	{
+		LastLiveQuiltFence.SafeRelease();
+	}
+#endif
 
 	if (OnLookingGlassFrameReady.IsBound())
 	{
@@ -524,7 +568,11 @@ void FLookingGlassViewportClient::RenderToQuilt(ULookingGlassCameraComponent* Lo
 				[RenderContext, CurrentViewIndex](FRHICommandListImmediate& RHICmdList)
 				{
 					SCOPE_CYCLE_COUNTER(STAT_CopyToQuiltShader_RenderThread);
+#if UE_VERSION_OLDER_THAN(5, 8, 0)
 					SCOPED_GPU_STAT(RHICmdList, CopyToQuilt);
+#else
+					RHI_BREADCRUMB_EVENT_STAT(RHICmdList, CopyToQuilt, "CopyToQuilt");
+#endif
 
 					LookingGlass::CopyToQuiltShader_RenderThread(RHICmdList, RenderContext);
 				});

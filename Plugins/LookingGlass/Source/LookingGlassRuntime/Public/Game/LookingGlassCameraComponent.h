@@ -75,6 +75,12 @@ public:
 	/** Top-level rendering function for making a hologram picture */
 	void RenderViews();
 
+	/** Render a live quilt in batches. Returns false to use the regular capture layout. */
+	bool TryRenderLiveQuilt(UTextureRenderTarget2D* Quilt);
+
+	/** Whether this rendering backend can run the live quilt path. */
+	static bool SupportsLiveQuilt();
+
 	/** Top-level rendering function for making a 2D picture */
 	void Render2DView(int32 SizeX = -1, int32 SizeY = -1);
 
@@ -252,6 +258,12 @@ public:
 	void RefreshInterpolatedCameraState();
 
 private:
+	// Reused by successive batches. Keep the native capture layout independent of live preview.
+	UPROPERTY(Transient, DuplicateTransient, TextExportTransient)
+	TObjectPtr<UTextureRenderTarget2D> LiveBatchTarget;
+
+	int32 LiveHistoryRotation = 0;
+	bool bLastQuiltWasLive = false;
 
 	// Last values applied to clipping planes and the capture actor's spring arm. Sequencer can
 	// write the inherited FieldOfView property without calling a setter on UE 5.8.

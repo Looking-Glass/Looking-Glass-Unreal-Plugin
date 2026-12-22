@@ -42,7 +42,7 @@ FCustomVersionRegistration GRegisterLookingGlassCustomVersion(FLookingGlassCusto
 ALookingGlassCapture::ALookingGlassCapture()
 {
 	CameraSpringArm = CreateDefaultSubobject<USpringArmComponent>(TEXT("CameraSpringArm"));
-	CameraSpringArm->SetupAttachment(RootComponent);
+	SetRootComponent(CameraSpringArm);
 	CameraSpringArm->bDoCollisionTest = false;
 
 	LookingGlassCamera = CreateDefaultSubobject<ULookingGlassCameraComponent>(TEXT("LookingGlassCamera"));

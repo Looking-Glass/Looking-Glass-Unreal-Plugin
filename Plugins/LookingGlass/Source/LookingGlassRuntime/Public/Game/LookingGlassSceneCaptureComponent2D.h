@@ -68,6 +68,13 @@ public:
 	/** Render one multi-view rendering config into the component's TextureTarget, using the view infos prepared by the camera */
 	static void UpdateLookingGlassSceneCaptureContents(USceneCaptureComponent2D* CaptureComponent, struct FLookingGlassRenderingConfig& RenderingConfig, FSceneInterface* Scene);
 
+	/** Returns false if the final post-process settings require the regular capture layout. */
+	static bool UpdateLookingGlassSceneCaptureContents(USceneCaptureComponent2D* CaptureComponent,
+		TConstArrayView<FSceneCaptureViewInfo> Views, FSceneInterface* Scene, TConstArrayView<int32> ViewStateIndices);
+
+	/** Release only the histories reserved for live batching when switching back to regular capture. */
+	void ReleaseLiveViewStates();
+
 	/** Copy settings deserialized from the pre-2.0 component into the user-facing camera. */
 	void CopyLegacySettingsTo(ULookingGlassCameraComponent& Camera) const;
 

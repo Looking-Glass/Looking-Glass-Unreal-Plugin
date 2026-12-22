@@ -7,6 +7,10 @@
 
 #include "Widgets/SWindow.h"
 #include "Runtime/Launch/Resources/Version.h"
+#include "Misc/EngineVersionComparison.h"
+#if !UE_VERSION_OLDER_THAN(5, 6, 0)
+#include "Templates/RefCounting.h"
+#endif
 #if ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 2
 #include "ViewportClient.h"
 #else
@@ -327,6 +331,7 @@ private:
 
 	void VisualizeRenderTarget(FViewport* InViewport, UTextureRenderTarget2D* QuiltRT, bool bRenderOnDevice, const FIntPoint& Tiles, float Aspect);
 
+	friend class FLookingGlassLiveQuiltCaptureTest;
 	void RenderToQuilt(ULookingGlassCameraComponent* LookingGlassCamera, UTextureRenderTarget2D* InQuiltRT);
 
 	/**
@@ -444,6 +449,10 @@ private:
 	EMouseCursor::Type CurrentMouseCursor;
 
 	UTextureRenderTarget2D* StaticQuiltRT;
+
+#if !UE_VERSION_OLDER_THAN(5, 6, 0)
+	TRefCountPtr<class FRHIGPUFence> LastLiveQuiltFence;
+#endif
 
 	// Information about last rendered scene, used for ELookingGlassPerformanceMode::NonRealtime
 	ULookingGlassCameraComponent* LastRenderedComponent;

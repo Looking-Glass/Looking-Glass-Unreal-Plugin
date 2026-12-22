@@ -32,7 +32,7 @@ void FLookingGlassEditorModule::StartupModule()
 	LookingGlassToolbar = MakeShareable(new FLookingGlassToolbar);
 
 	// Add settings to project settings
-	FCoreDelegates::OnPostEngineInit.AddRaw(this, &FLookingGlassEditorModule::AddEditorSettings);
+	LookingGlass::GetPostEngineInitDelegate().AddRaw(this, &FLookingGlassEditorModule::AddEditorSettings);
 	GetMutableDefault<ULookingGlassSettings>()->AddToRoot();
 
 	UGameViewportClient::OnViewportCreated().AddRaw(this, &FLookingGlassEditorModule::OnPIEViewportStarted);
@@ -52,6 +52,7 @@ void FLookingGlassEditorModule::ShutdownModule()
 	LookingGlassToolbar.Reset();
 
 	// Release editor settings
+	LookingGlass::GetPostEngineInitDelegate().RemoveAll(this);
 	RemoveEditorSettings();
 
 	// Stop player if running

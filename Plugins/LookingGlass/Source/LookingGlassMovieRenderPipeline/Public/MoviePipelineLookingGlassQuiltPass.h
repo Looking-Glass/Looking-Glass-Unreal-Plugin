@@ -101,8 +101,7 @@ public:
 	float ViewCone = 40.0f;
 
 private:
-	// Resolve the LookingGlass camera to render from: the current view target's camera, or the
-	// globally active one as fallback
+	// Use the sequence's view target, then the active camera from the pipeline's world.
 	ULookingGlassCameraComponent* ResolveLookingGlassCamera(UWorld* World) const;
 
 	// Resolve TilingSettings into concrete tiling values

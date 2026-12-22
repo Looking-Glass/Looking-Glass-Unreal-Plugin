@@ -10,6 +10,7 @@
 #include "Game/LookingGlassCapture.h"
 
 #include "Misc/LookingGlassHelpers.h"
+#include "Misc/EngineVersionComparison.h"
 #include "Misc/LookingGlassLog.h"
 #include "Game/LookingGlassCameraComponent.h"
 
@@ -47,8 +48,14 @@ void FLookingGlassRuntimeModule::StartupModule()
 	// Generate default calibration, it will be changed when Play button is clicked
 	MakeDefaultCalibration();
 
-	PostEngineInitHandle = FCoreDelegates::OnPostEngineInit.AddLambda([this]()
+	PostEngineInitHandle = LookingGlass::GetPostEngineInitDelegate().AddLambda([this]()
 		{
+			// Cooking still needs shader registration, but has no display or Slate application.
+			if (IsRunningCommandlet() || !FSlateApplication::IsInitialized())
+			{
+				return;
+			}
+
 			// Init all managers
 			InitAllManagers();
 
@@ -82,7 +89,7 @@ void FLookingGlassRuntimeModule::ShutdownModule()
 	StopPlayer();
 
 	UGameViewportClient::OnViewportCreated().RemoveAll(this);
-	FCoreDelegates::OnPostEngineInit.Remove(PostEngineInitHandle);
+	LookingGlass::GetPostEngineInitDelegate().Remove(PostEngineInitHandle);
 	PostEngineInitHandle.Reset();
 	FCoreDelegates::OnEnginePreExit.Remove(EnginePreExitHandle);
 	EnginePreExitHandle.Reset();
@@ -284,7 +291,11 @@ void FLookingGlassRuntimeModule::StartPlayer(ELookingGlassModeType LookingGlassM
 		ULookingGlassCameraComponent::UpdateTilingPropertiesForAllComponents();
 
 		LookingGlassWindow = SNew(SWindow)
+#if UE_VERSION_OLDER_THAN(5, 8, 0)
 			.Type(EWindowType::GameWindow)
+#else
+			.Type(EWindowType::Normal)
+#endif
 			.Style(&FCoreStyle::Get().GetWidgetStyle<FWindowStyle>("Window"))
 			.ClientSize(ClientSize)
 			.AdjustInitialSizeAndPositionForDPIScale(false)

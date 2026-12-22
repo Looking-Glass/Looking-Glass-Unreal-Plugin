@@ -1,6 +1,18 @@
 #include "Misc/LookingGlassHelpers.h"
+#include "Game/LookingGlassCameraComponent.h"
 #include "LookingGlassRuntime.h"
+#include "Misc/CoreDelegates.h"
+#include "Misc/EngineVersionComparison.h"
 #include "MovieSceneCaptureModule.h"
+
+FSimpleMulticastDelegate& LookingGlass::GetPostEngineInitDelegate()
+{
+#if UE_VERSION_OLDER_THAN(5, 8, 0)
+	return FCoreDelegates::OnPostEngineInit;
+#else
+	return FCoreDelegates::GetOnPostEngineInit();
+#endif
+}
 
 IMovieSceneCaptureInterface* LookingGlass::GetMovieSceneCapture()
 {
@@ -19,22 +31,32 @@ IMovieSceneCaptureInterface* LookingGlass::GetMovieSceneCapture()
 
 TWeakObjectPtr<ULookingGlassCameraComponent> LookingGlass::GetActiveLookingGlassCamera()
 {
-	ILookingGlassRuntime& LookingGlassRuntime = ILookingGlassRuntime::Get();
-	TArray<TWeakObjectPtr<ULookingGlassCameraComponent> >* ComponentArray = &LookingGlassRuntime.GameLookingGlassCameras;
-#if WITH_EDITOR
-	if (LookingGlassRuntime.EditorLookingGlassCameras.Num())
+	return GetActiveLookingGlassCamera(nullptr);
+}
+
+TWeakObjectPtr<ULookingGlassCameraComponent> LookingGlass::GetActiveLookingGlassCamera(const UWorld* World)
+{
+	using FCamera = TWeakObjectPtr<ULookingGlassCameraComponent>;
+	auto FindCamera = [World](TArray<FCamera>& Cameras) -> FCamera
 	{
-		ComponentArray = &LookingGlassRuntime.EditorLookingGlassCameras;
+		Cameras.RemoveAll([](const FCamera& Camera) { return !Camera.IsValid(); });
+		// The active camera is first. Ignore cameras that belong to a different job.
+		for (const FCamera& Camera : Cameras)
+		{
+			if (!World || Camera->GetWorld() == World)
+			{
+				return Camera;
+			}
+		}
+		return nullptr;
+	};
+
+	ILookingGlassRuntime& Runtime = ILookingGlassRuntime::Get();
+#if WITH_EDITOR
+	if (FCamera Camera = FindCamera(Runtime.EditorLookingGlassCameras); Camera.IsValid())
+	{
+		return Camera;
 	}
 #endif
-	// Refine the array - remove possibly dead components
-	for (int32 Index = (*ComponentArray).Num() - 1; Index >= 0; Index--)
-	{
-		if ((*ComponentArray)[Index].Get() == nullptr)
-		{
-			ComponentArray->RemoveAt(Index);
-		}
-	}
-	// Return the first component, as it's intended to be the active one
-	return ComponentArray->Num() ? (*ComponentArray)[0] : nullptr;
+	return FindCamera(Runtime.GameLookingGlassCameras);
 }

@@ -134,6 +134,8 @@ void ULookingGlassCameraComponent::OnComponentDestroyed(bool bDestroyingHierarch
 	Super::OnComponentDestroyed(bDestroyingHierarchy);
 
 	RenderingConfigs.Release();
+	LiveBatchTarget = nullptr;
+	bLastQuiltWasLive = false;
 
 #if WITH_EDITORONLY_DATA
 	if (DrawFrustum)
@@ -279,6 +281,8 @@ void ULookingGlassCameraComponent::EndPlay(const EEndPlayReason::Type EndPlayRea
 
 	// It should automatically clean all render texture targets
 	RenderingConfigs.Release();
+	LiveBatchTarget = nullptr;
+	bLastQuiltWasLive = false;
 
 	ILookingGlassRuntime::Get().GameLookingGlassCameras.Remove(this);
 }
@@ -792,6 +796,21 @@ void ULookingGlassCameraComponent::RenderViews()
 		int32 NumViews = RenderingConfig.GetNumViews();
 		check(NumViews);
 
+		if (bLastQuiltWasLive && bSingleViewMode && RenderingConfig.GetFirstViewIndex() == 0 && NumViews == 1)
+		{
+			// The regular view state has been idle during live preview. Replay the
+			// end of the sweep once so the first saved angle has reflection history.
+			// These draws reuse the first target, which view zero overwrites below.
+			constexpr int32 HistoryViews = 4;
+			FSceneCaptureViewInfo& Previous = RenderingConfig.GetViewInfoArr()[0];
+			for (int32 Index = FMath::Max(1, NumTiles - HistoryViews); Index < NumTiles; ++Index)
+			{
+				ComputeViewInfo(Index, NumTiles, ViewCone, Previous.ViewLocation,
+					Previous.ViewRotationMatrix, Previous.ProjectionMatrix);
+				CaptureLookingGlassScene(RenderingConfig);
+			}
+		}
+
 		for (int32 ViewIndex = 0; ViewIndex < NumViews; ++ViewIndex)
 		{
 			FSceneCaptureViewInfo& ViewInfo = RenderingConfig.GetViewInfoArr()[ViewIndex];
@@ -806,6 +825,7 @@ void ULookingGlassCameraComponent::RenderViews()
 		// Do not hold TextureTarget after rendering
 		CaptureDriver->TextureTarget = nullptr;
 	}
+	bLastQuiltWasLive = false;
 }
 
 void ULookingGlassCameraComponent::Render2DView(int32 SizeX, int32 SizeY)
